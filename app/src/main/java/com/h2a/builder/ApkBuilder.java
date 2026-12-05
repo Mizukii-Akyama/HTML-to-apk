@@ -37,6 +37,18 @@ public final class ApkBuilder {
         public String orientation;
         public boolean fullscreen;
         public boolean externalLinks;
+        /** Non-empty: the app opens this web address instead of bundled files. */
+        public String url = "";
+        public String statusBarColor = "";
+        public String backgroundColor = "#FFFFFF";
+        public boolean zoom;
+        public boolean keepScreenOn;
+        public boolean doubleBackExit;
+        public boolean noTextSelect;
+        public boolean secure;
+        public boolean hideScrollbars;
+        public boolean fixedTextSize;
+        public String userAgent = "";
     }
 
     private ApkBuilder() {}
@@ -83,6 +95,17 @@ public final class ApkBuilder {
         cfg.put("orientation", o.orientation);
         cfg.put("fullscreen", o.fullscreen);
         cfg.put("extLinks", o.externalLinks);
+        cfg.put("url", o.url);
+        cfg.put("statusBarColor", o.statusBarColor);
+        cfg.put("backgroundColor", o.backgroundColor);
+        cfg.put("zoom", o.zoom);
+        cfg.put("keepScreenOn", o.keepScreenOn);
+        cfg.put("doubleBackExit", o.doubleBackExit);
+        cfg.put("noTextSelect", o.noTextSelect);
+        cfg.put("secure", o.secure);
+        cfg.put("hideScrollbars", o.hideScrollbars);
+        cfg.put("fixedTextSize", o.fixedTextSize);
+        cfg.put("userAgent", o.userAgent);
         Map<String, byte[]> bytes = new LinkedHashMap<>();
         bytes.put("assets/h2a.json", cfg.toString().getBytes(StandardCharsets.UTF_8));
 

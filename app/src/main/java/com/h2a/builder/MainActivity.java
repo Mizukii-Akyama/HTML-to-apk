@@ -3,6 +3,8 @@ package com.h2a.builder;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -61,13 +63,6 @@ public class MainActivity extends Activity {
     private static final int REQ_ICON = 3;
     private static final int REQ_SAVE = 4;
 
-    private static final int ACCENT = 0xFF1F8A4C;
-    private static final int INK = 0xFF18211C;
-    private static final int MUTED = 0xFF5D6A62;
-    private static final int BG = 0xFFF3F5F2;
-    private static final int CARD = 0xFFFFFFFF;
-    private static final int ERR = 0xFFB42318;
-
     private static final Pattern PKG = Pattern.compile("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
     private static final Set<String> JAVA_KEYWORDS = new HashSet<>(java.util.Arrays.asList((
             "abstract assert boolean break byte case catch char class const continue default do double else enum "
@@ -75,8 +70,13 @@ public class MainActivity extends Activity {
                     + "package private protected public return short static strictfp super switch synchronized this throw "
                     + "throws transient try void volatile while true false null").split(" ")));
 
+    // Palette: set in onCreate from the system theme (light or dark)
+    private boolean dark;
+    private int accent, ink, muted, bg, card, line, err;
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private SharedPreferences prefs;
 
     private File siteDir;
     private final List<String> sitePaths = new ArrayList<>();
@@ -84,34 +84,120 @@ public class MainActivity extends Activity {
     private File lastApk;
     private boolean packageEdited = false;
     private boolean busy = false;
+    private boolean restoring = false;
 
     private TextView filesInfo, status;
-    private Spinner startPage, orientation;
-    private EditText appName, packageName, versionName, versionCode;
-    private CheckBox fullscreen, externalLinks;
+    private Spinner source, startPage, orientation;
+    private EditText appName, packageName, versionName, versionCode, url, statusBarColor, backgroundColor, userAgent;
+    private CheckBox fullscreen, externalLinks, zoom, keepScreenOn, doubleBackExit, noTextSelect, secure,
+            hideScrollbars, fixedTextSize;
     private ImageView iconView;
-    private Button buildBtn, installBtn, shareBtn, saveBtn;
-    private LinearLayout resultRow;
-    private int iconColor = ACCENT;
+    private Button buildBtn;
+    private LinearLayout resultRow, filesBlock, urlBlock, advanced;
+    private Button advancedToggle;
+    private int iconColor;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        if (dark) {
+            accent = 0xFF4CC47D; ink = 0xFFE6ECE7; muted = 0xFF97A59C; bg = 0xFF121613;
+            card = 0xFF1A201C; line = 0xFF2C352F; err = 0xFFFF8A7A;
+        } else {
+            accent = 0xFF1F8A4C; ink = 0xFF18211C; muted = 0xFF5D6A62; bg = 0xFFF3F5F2;
+            card = 0xFFFFFFFF; line = 0xFFDFE5DF; err = 0xFFB42318;
+        }
+        iconColor = 0xFF1F8A4C;
+        prefs = getSharedPreferences("settings", MODE_PRIVATE);
         siteDir = new File(getFilesDir(), "site");
-        getWindow().setStatusBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+
+        getWindow().setStatusBarColor(bg);
+        getWindow().setNavigationBarColor(bg);
+        int flags = 0;
+        if (!dark) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+
         setContentView(buildUi());
+        restoreSettings();
         worker.execute(() -> {
             scanSite();
             ui.post(this::refreshSite);
         });
         updateIcon();
+        updateSourceMode();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        saveSettings();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
         worker.shutdown();
+    }
+
+    // ------------------------------------------------------------------ settings persistence
+
+    private void saveSettings() {
+        if (prefs == null || appName == null) return;
+        prefs.edit()
+                .putString("name", appName.getText().toString())
+                .putString("pkg", packageName.getText().toString())
+                .putBoolean("pkgEdited", packageEdited)
+                .putString("verName", versionName.getText().toString())
+                .putString("verCode", versionCode.getText().toString())
+                .putInt("source", source.getSelectedItemPosition())
+                .putString("url", url.getText().toString())
+                .putString("start", startPage.getSelectedItem() == null ? "" : startPage.getSelectedItem().toString())
+                .putInt("orientation", orientation.getSelectedItemPosition())
+                .putBoolean("fullscreen", fullscreen.isChecked())
+                .putBoolean("extLinks", externalLinks.isChecked())
+                .putString("statusBarColor", statusBarColor.getText().toString())
+                .putString("backgroundColor", backgroundColor.getText().toString())
+                .putBoolean("zoom", zoom.isChecked())
+                .putBoolean("keepScreenOn", keepScreenOn.isChecked())
+                .putBoolean("doubleBackExit", doubleBackExit.isChecked())
+                .putBoolean("noTextSelect", noTextSelect.isChecked())
+                .putBoolean("secure", secure.isChecked())
+                .putBoolean("hideScrollbars", hideScrollbars.isChecked())
+                .putBoolean("fixedTextSize", fixedTextSize.isChecked())
+                .putString("userAgent", userAgent.getText().toString())
+                .putInt("iconColor", iconColor)
+                .apply();
+    }
+
+    private void restoreSettings() {
+        if (!prefs.contains("name")) return;
+        restoring = true;
+        appName.setText(prefs.getString("name", appName.getText().toString()));
+        packageEdited = prefs.getBoolean("pkgEdited", false);
+        packageName.setTag("auto");
+        packageName.setText(prefs.getString("pkg", packageName.getText().toString()));
+        packageName.setTag(null);
+        versionName.setText(prefs.getString("verName", "1.0"));
+        versionCode.setText(prefs.getString("verCode", "1"));
+        source.setSelection(prefs.getInt("source", 0));
+        url.setText(prefs.getString("url", ""));
+        orientation.setSelection(prefs.getInt("orientation", 0));
+        fullscreen.setChecked(prefs.getBoolean("fullscreen", false));
+        externalLinks.setChecked(prefs.getBoolean("extLinks", true));
+        statusBarColor.setText(prefs.getString("statusBarColor", ""));
+        backgroundColor.setText(prefs.getString("backgroundColor", ""));
+        zoom.setChecked(prefs.getBoolean("zoom", false));
+        keepScreenOn.setChecked(prefs.getBoolean("keepScreenOn", false));
+        doubleBackExit.setChecked(prefs.getBoolean("doubleBackExit", false));
+        noTextSelect.setChecked(prefs.getBoolean("noTextSelect", false));
+        secure.setChecked(prefs.getBoolean("secure", false));
+        hideScrollbars.setChecked(prefs.getBoolean("hideScrollbars", false));
+        fixedTextSize.setChecked(prefs.getBoolean("fixedTextSize", false));
+        userAgent.setText(prefs.getString("userAgent", ""));
+        iconColor = prefs.getInt("iconColor", iconColor);
+        restoring = false;
     }
 
     // ------------------------------------------------------------------ UI
@@ -122,21 +208,35 @@ public class MainActivity extends Activity {
 
     private View buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(BG);
+        scroll.setBackgroundColor(bg);
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(16), dp(20), dp(16), dp(32));
         scroll.addView(root);
 
-        TextView title = text("HTML → APK", 28, INK, true);
-        root.addView(title);
-        TextView lead = text("Выберите сайт, задайте название и иконку и получите готовое приложение.", 15, MUTED, false);
+        root.addView(text("HTML → APK", 28, ink, true));
+        TextView lead = text("Выберите сайт, задайте название и иконку и получите готовое приложение.", 15, muted, false);
         lead.setPadding(0, dp(4), 0, dp(16));
         root.addView(lead);
 
         // 1. Site
         LinearLayout c1 = card(root, "1. Сайт");
+        source = spinner(new String[]{"Файлы сайта (работает без интернета)", "Сайт по ссылке"});
+        c1.addView(source);
+        source.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                updateSourceMode();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> p) {
+            }
+        });
+
+        filesBlock = col();
+        filesBlock.setPadding(0, dp(10), 0, 0);
         LinearLayout pick = row();
         Button pickFiles = button("Файлы или ZIP", false);
         pickFiles.setOnClickListener(v -> pickFiles());
@@ -145,13 +245,24 @@ public class MainActivity extends Activity {
         pick.addView(pickFiles, weight());
         pick.addView(space(8));
         pick.addView(pickDir, weight());
-        c1.addView(pick);
-        filesInfo = text("", 14, MUTED, false);
+        filesBlock.addView(pick);
+        filesInfo = text("", 14, muted, false);
         filesInfo.setPadding(0, dp(10), 0, dp(6));
-        c1.addView(filesInfo);
-        c1.addView(label("Стартовая страница"));
+        filesBlock.addView(filesInfo);
+        filesBlock.addView(label("Стартовая страница"));
         startPage = new Spinner(this);
-        c1.addView(startPage);
+        filesBlock.addView(startPage);
+        c1.addView(filesBlock);
+
+        urlBlock = col();
+        urlBlock.addView(label("Адрес сайта"));
+        url = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setHint("https://example.com");
+        urlBlock.addView(url);
+        TextView urlHint = text("Приложение будет открывать этот сайт. Нужен интернет.", 13, muted, false);
+        urlHint.setPadding(0, dp(4), 0, 0);
+        urlBlock.addView(urlHint);
+        c1.addView(urlBlock);
 
         // 2. App
         LinearLayout c2 = card(root, "2. Приложение");
@@ -178,10 +289,7 @@ public class MainActivity extends Activity {
         c2.addView(ver);
 
         c2.addView(label("Ориентация экрана"));
-        orientation = new Spinner(this);
-        ArrayAdapter<String> oa = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"Как повёрнут телефон", "Только вертикально", "Только горизонтально"});
-        orientation.setAdapter(oa);
+        orientation = spinner(new String[]{"Как повёрнут телефон", "Только вертикально", "Только горизонтально"});
         c2.addView(orientation);
 
         fullscreen = check("На весь экран (без строки состояния)", false);
@@ -212,33 +320,90 @@ public class MainActivity extends Activity {
         iconRow.addView(iconBtns, weight());
         c2.addView(iconRow);
 
-        // 3. Build
-        LinearLayout c3 = card(root, "3. Сборка");
+        // 3. Settings
+        LinearLayout c3 = card(root, "3. Настройки");
+        TextView themeNote = text("Оформление приложения следует теме телефона: светлой или тёмной.", 13, muted, false);
+        c3.addView(themeNote);
+        advancedToggle = button("Показать дополнительные настройки", false);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(10);
+        c3.addView(advancedToggle, tlp);
+        advanced = col();
+        advanced.setVisibility(View.GONE);
+        advancedToggle.setOnClickListener(v -> {
+            boolean show = advanced.getVisibility() != View.VISIBLE;
+            advanced.setVisibility(show ? View.VISIBLE : View.GONE);
+            advancedToggle.setText(show ? "Скрыть дополнительные настройки" : "Показать дополнительные настройки");
+        });
+        c3.addView(advanced);
+
+        LinearLayout colors = row();
+        LinearLayout cc1 = col();
+        cc1.addView(label("Цвет строки состояния"));
+        statusBarColor = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        statusBarColor.setHint("авто, или #1F8A4C");
+        cc1.addView(statusBarColor);
+        LinearLayout cc2 = col();
+        cc2.addView(label("Цвет фона"));
+        backgroundColor = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        backgroundColor.setHint("авто, или #FFFFFF");
+        cc2.addView(backgroundColor);
+        colors.addView(cc1, weight());
+        colors.addView(space(12));
+        colors.addView(cc2, weight());
+        advanced.addView(colors);
+        TextView colorHint = text("Пусто — цвета подстраиваются под светлую или тёмную тему телефона.", 13, muted, false);
+        colorHint.setPadding(0, dp(4), 0, dp(4));
+        advanced.addView(colorHint);
+
+        zoom = check("Масштабирование пальцами", false);
+        advanced.addView(zoom);
+        fixedTextSize = check("Не менять размер текста от настроек телефона", false);
+        advanced.addView(fixedTextSize);
+        keepScreenOn = check("Не выключать экран", false);
+        advanced.addView(keepScreenOn);
+        doubleBackExit = check("Выход двойным нажатием «Назад»", false);
+        advanced.addView(doubleBackExit);
+        noTextSelect = check("Запретить выделение текста", false);
+        advanced.addView(noTextSelect);
+        hideScrollbars = check("Скрыть полосы прокрутки", false);
+        advanced.addView(hideScrollbars);
+        secure = check("Запретить скриншоты и запись экрана", false);
+        advanced.addView(secure);
+        advanced.addView(label("Добавка к User-Agent"));
+        userAgent = edit("", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        userAgent.setHint("например MyApp/1.0");
+        advanced.addView(userAgent);
+
+        // 4. Build
+        LinearLayout c4 = card(root, "4. Сборка");
         buildBtn = button("Создать APK", true);
         buildBtn.setOnClickListener(v -> startBuild());
-        c3.addView(buildBtn);
-        status = text("", 14, MUTED, false);
+        c4.addView(buildBtn);
+        status = text("", 14, muted, false);
         status.setPadding(0, dp(10), 0, 0);
-        c3.addView(status);
+        c4.addView(status);
         resultRow = col();
         resultRow.setVisibility(View.GONE);
-        installBtn = button("Установить", true);
+        Button installBtn = button("Установить", true);
         installBtn.setOnClickListener(v -> install());
         resultRow.addView(installBtn);
         LinearLayout r2 = row();
         r2.setPadding(0, dp(8), 0, 0);
-        saveBtn = button("Сохранить", false);
+        Button saveBtn = button("Сохранить", false);
         saveBtn.setOnClickListener(v -> saveAs());
-        shareBtn = button("Отправить", false);
+        Button shareBtn = button("Отправить", false);
         shareBtn.setOnClickListener(v -> share());
         r2.addView(saveBtn, weight());
         r2.addView(space(8));
         r2.addView(shareBtn, weight());
         resultRow.addView(r2);
         resultRow.setPadding(0, dp(12), 0, 0);
-        c3.addView(resultRow);
+        c4.addView(resultRow);
 
         appName.addTextChangedListener(new SimpleWatcher(() -> {
+            if (restoring) return;
             if (!packageEdited) {
                 packageName.setTag("auto");
                 packageName.setText("com.myapp." + slug(appName.getText().toString()));
@@ -247,24 +412,40 @@ public class MainActivity extends Activity {
             if (userIcon == null) updateIcon();
         }));
         packageName.addTextChangedListener(new SimpleWatcher(() -> {
-            if (packageName.getTag() == null) packageEdited = true;
+            if (packageName.getTag() == null && !restoring) packageEdited = true;
         }));
         return scroll;
     }
 
+    private boolean urlMode() {
+        return source.getSelectedItemPosition() == 1;
+    }
+
+    private void updateSourceMode() {
+        boolean u = urlMode();
+        filesBlock.setVisibility(u ? View.GONE : View.VISIBLE);
+        urlBlock.setVisibility(u ? View.VISIBLE : View.GONE);
+    }
+
+    private Spinner spinner(String[] items) {
+        Spinner s = new Spinner(this);
+        s.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items));
+        return s;
+    }
+
     private LinearLayout card(LinearLayout parent, String title) {
         LinearLayout c = col();
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(CARD);
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(dp(1), 0xFFDFE5DF);
-        c.setBackground(bg);
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(card);
+        d.setCornerRadius(dp(14));
+        d.setStroke(dp(1), line);
+        c.setBackground(d);
         c.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(14);
         parent.addView(c, lp);
-        TextView t = text(title, 18, INK, true);
+        TextView t = text(title, 18, ink, true);
         t.setPadding(0, 0, 0, dp(10));
         c.addView(t);
         return c;
@@ -280,7 +461,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView label(String s) {
-        TextView t = text(s, 13, MUTED, true);
+        TextView t = text(s, 13, muted, true);
         t.setPadding(0, dp(10), 0, dp(2));
         return t;
     }
@@ -290,14 +471,15 @@ public class MainActivity extends Activity {
         e.setText(value);
         e.setInputType(type);
         e.setSingleLine(true);
-        e.setTextColor(INK);
+        e.setTextColor(ink);
+        e.setHintTextColor(muted);
         return e;
     }
 
     private CheckBox check(String s, boolean on) {
         CheckBox c = new CheckBox(this);
         c.setText(s);
-        c.setTextColor(INK);
+        c.setTextColor(ink);
         c.setChecked(on);
         c.setPadding(dp(4), dp(8), 0, dp(8));
         return c;
@@ -308,17 +490,17 @@ public class MainActivity extends Activity {
         b.setText(s);
         b.setAllCaps(false);
         b.setTextSize(15);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(10));
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(10));
         if (primary) {
-            bg.setColor(ACCENT);
-            b.setTextColor(Color.WHITE);
+            d.setColor(accent);
+            b.setTextColor(dark ? 0xFF0B1A10 : Color.WHITE);
         } else {
-            bg.setColor(CARD);
-            bg.setStroke(dp(1), 0xFFC9D3CB);
-            b.setTextColor(INK);
+            d.setColor(card);
+            d.setStroke(dp(1), line);
+            b.setTextColor(ink);
         }
-        b.setBackground(bg);
+        b.setBackground(d);
         b.setMinHeight(dp(48));
         return b;
     }
@@ -347,7 +529,7 @@ public class MainActivity extends Activity {
 
     private void setStatus(String s, boolean error) {
         status.setText(s);
-        status.setTextColor(error ? ERR : MUTED);
+        status.setTextColor(error ? err : muted);
     }
 
     private static final class SimpleWatcher implements TextWatcher {
@@ -382,9 +564,9 @@ public class MainActivity extends Activity {
         int s = 512;
         Bitmap b = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
-        Paint bg = new Paint(Paint.ANTI_ALIAS_FLAG);
-        bg.setColor(iconColor);
-        c.drawRoundRect(0, 0, s, s, s * 0.22f, s * 0.22f, bg);
+        Paint p0 = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p0.setColor(iconColor);
+        c.drawRoundRect(0, 0, s, s, s * 0.22f, s * 0.22f, p0);
         String name = appName == null ? "" : appName.getText().toString().trim();
         String letter = name.isEmpty() ? "A" : name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -483,7 +665,7 @@ public class MainActivity extends Activity {
             }
             setStatus("Загружаю файлы…", false);
             worker.execute(() -> {
-                String err = null;
+                String error = null;
                 try {
                     deleteRecursive(siteDir);
                     //noinspection ResultOfMethodCallIgnored
@@ -492,10 +674,10 @@ public class MainActivity extends Activity {
                     else importUris(uris);
                     flattenSingleRoot();
                 } catch (Exception e) {
-                    err = "Не удалось загрузить: " + e.getMessage();
+                    error = "Не удалось загрузить: " + e.getMessage();
                 }
                 scanSite();
-                final String fErr = err;
+                final String fErr = error;
                 ui.post(() -> {
                     refreshSite();
                     if (fErr != null) setStatus(fErr, true);
@@ -632,6 +814,8 @@ public class MainActivity extends Activity {
             return d != 0 ? d : a.compareTo(b);
         });
         startPage.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, htmls));
+        int saved = htmls.indexOf(prefs.getString("start", ""));
+        if (saved >= 0) startPage.setSelection(saved);
         if (count == 0) {
             filesInfo.setText("Сайт ещё не выбран. Подойдёт один HTML-файл, несколько файлов, ZIP-архив или папка.");
         } else if (htmls.isEmpty()) {
@@ -643,12 +827,31 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ build
 
+    private static boolean validColor(String s) {
+        if (s.isEmpty()) return true;
+        try {
+            Color.parseColor(s);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private void startBuild() {
         if (busy) return;
+        saveSettings();
         String name = appName.getText().toString().trim();
         String pkg = packageName.getText().toString().trim();
+        boolean u = urlMode();
+        String link = url.getText().toString().trim();
         Object start = startPage.getSelectedItem();
-        if (start == null) {
+        if (u) {
+            if (link.isEmpty() || link.contains(" ") || !link.contains(".")) {
+                setStatus("Введите адрес сайта, например https://example.com", true);
+                url.requestFocus();
+                return;
+            }
+        } else if (start == null) {
             setStatus("Сначала выберите сайт с HTML-страницей.", true);
             return;
         }
@@ -670,20 +873,39 @@ public class MainActivity extends Activity {
             setStatus("Номер сборки должен быть целым числом больше нуля.", true);
             return;
         }
+        String sbc = statusBarColor.getText().toString().trim();
+        String bgc = backgroundColor.getText().toString().trim();
+        if (!validColor(sbc) || !validColor(bgc)) {
+            setStatus("Цвет пишется так: #1F8A4C. Или оставьте поле пустым.", true);
+            return;
+        }
 
         final ApkBuilder.Options o = new ApkBuilder.Options();
         o.name = name;
         o.packageName = pkg;
         o.versionName = versionName.getText().toString().trim().isEmpty() ? "1.0" : versionName.getText().toString().trim();
         o.versionCode = code;
-        o.startPage = start.toString();
+        o.startPage = u || start == null ? "index.html" : start.toString();
+        o.url = u ? link : "";
         o.orientation = new String[]{"unspecified", "portrait", "landscape"}[orientation.getSelectedItemPosition()];
         o.fullscreen = fullscreen.isChecked();
         o.externalLinks = externalLinks.isChecked();
+        o.statusBarColor = sbc;
+        o.backgroundColor = bgc;
+        o.zoom = zoom.isChecked();
+        o.keepScreenOn = keepScreenOn.isChecked();
+        o.doubleBackExit = doubleBackExit.isChecked();
+        o.noTextSelect = noTextSelect.isChecked();
+        o.secure = secure.isChecked();
+        o.hideScrollbars = hideScrollbars.isChecked();
+        o.fixedTextSize = fixedTextSize.isChecked();
+        o.userAgent = userAgent.getText().toString().trim();
         final Bitmap icon = currentIcon();
-        final List<String> paths;
-        synchronized (sitePaths) {
-            paths = new ArrayList<>(sitePaths);
+        final List<String> paths = new ArrayList<>();
+        if (!u) {
+            synchronized (sitePaths) {
+                paths.addAll(sitePaths);
+            }
         }
 
         busy = true;
