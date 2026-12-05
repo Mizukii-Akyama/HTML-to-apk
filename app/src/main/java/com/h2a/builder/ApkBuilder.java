@@ -61,8 +61,10 @@ public final class ApkBuilder {
         final Map<Integer, byte[]> iconCache = new HashMap<>();
         TemplateRewriter.EntryReplacer replacer = (name, data) -> {
             if (name.equals("AndroidManifest.xml")) return AxmlPatcher.patch(data, repl, o.versionCode);
-            if (name.startsWith("res/") && name.endsWith(".png") && name.contains("ic_launcher")) {
-                int size = iconSize(name);
+            // The template's only PNG resources are its launcher icons (release builds rename them).
+            if (name.startsWith("res/") && name.endsWith(".png")) {
+                int size = pngWidth(data);
+                if (size <= 0) size = iconSize(name);
                 byte[] png = iconCache.get(size);
                 if (png == null) {
                     png = toPng(icon, size);
@@ -108,6 +110,12 @@ public final class ApkBuilder {
                 .setV3SigningEnabled(false)
                 .build()
                 .sign();
+    }
+
+    static int pngWidth(byte[] png) {
+        if (png.length < 24 || png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') return -1;
+        int w = ((png[16] & 0xff) << 24) | ((png[17] & 0xff) << 16) | ((png[18] & 0xff) << 8) | (png[19] & 0xff);
+        return (w > 0 && w <= 1024) ? w : -1;
     }
 
     static int iconSize(String name) {
