@@ -5,4 +5,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "html2apk"
-include ':app', ':template'
+include ':app', ':template', ':files'
