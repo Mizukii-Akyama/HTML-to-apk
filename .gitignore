@@ -1,0 +1,9 @@
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+app/src/main/assets/template.apk
+app/src/main/assets/h2a_key.pk8
+app/src/main/assets/h2a_cert.der

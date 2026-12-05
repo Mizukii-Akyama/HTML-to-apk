@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.h2a.template'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.h2a.template'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName 'H2A_VERSION_PLACEHOLDER'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}

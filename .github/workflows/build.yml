@@ -1,0 +1,37 @@
+name: Build HTML2APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project (if uploaded as a zip)
+        run: |
+          if [ ! -f settings.gradle ]; then
+            for z in *.zip; do unzip -o -q "$z"; done
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Signing key for generated apps
+        run: |
+          mkdir -p app/src/main/assets
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 10000 -subj "/CN=HTML2APK"
+          openssl pkcs8 -topk8 -nocrypt -in key.pem -outform DER -out app/src/main/assets/h2a_key.pk8
+          openssl x509 -in cert.pem -outform DER -out app/src/main/assets/h2a_cert.der
+      - name: Build template
+        run: gradle :template:assembleRelease --no-daemon
+      - name: Embed template
+        run: cp template/build/outputs/apk/release/template-release-unsigned.apk app/src/main/assets/template.apk
+      - name: Build converter
+        run: gradle :app:assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HTML2APK
+          path: app/build/outputs/apk/debug/app-debug.apk
